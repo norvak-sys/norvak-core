@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/norvak-sys/.github/main/profile/assets/norvak-banner.png" alt="NORVAK" width="100%">
+</p>
+
 # NORVAK Core
 
 A Windows system monitor written in Rust. View CPU, memory and NVIDIA GPU readings in an egui dashboard. The monitoring engine can run independently of the desktop interface. The optional wallpaper integration consumes signed telemetry.
