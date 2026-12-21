@@ -1,0 +1,35 @@
+[package]
+name = "ferrum-core"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+publish = false
+default-run = "ferrum-core"
+
+[dependencies]
+eframe = { version = "=0.38.0", optional = true, default-features = false, features = ["accesskit","default_fonts","glow","clipboard","links"] }
+nvml-wrapper = "0.13.0"
+sysinfo = "0.33"
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem","Win32_System_Performance","Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_ProcessStatus","Win32_Security","Win32_System_Console","Win32_Security_Cryptography"] }
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_UI_WindowsAndMessaging", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_System_LibraryLoader"]
+
+[[bin]]
+name = "ferrum-core"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[[example]]
+name = "native_smoke"
+required-features = ["gui"]
+
+[[example]]
+name = "render"
+required-features = ["gui"]
+
+[[bin]]
+name = "ferrum-pair"
+path = "src/bin/ferrum-pair.rs"
+required-features = ["gui"]
