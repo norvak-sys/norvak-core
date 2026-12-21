@@ -8,7 +8,9 @@ use std::{
     io,
     time::{SystemTime, UNIX_EPOCH},
 };
-use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+use windows_sys::Win32::Security::Cryptography::{
+    BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+};
 
 #[derive(Debug)]
 pub enum Error {
@@ -113,9 +115,7 @@ impl Signer {
         if iat == 0 {
             return Err(Error::Clock);
         }
-        let exp = iat
-            .checked_add(u64::from(self.ttl))
-            .ok_or(Error::Clock)?;
+        let exp = iat.checked_add(u64::from(self.ttl)).ok_or(Error::Clock)?;
         let seq = self.seq.checked_add(1).ok_or(Error::Sequence)?;
         let mut envelope = Envelope {
             v: envelope::VERSION,

@@ -152,8 +152,7 @@ fn step_live(live: &mut Live, source: &Path, frames: &mut u64) {
                 return;
             }
         }
-        match Key::open_or_create(LAB_KEY)
-            .and_then(|(key, _)| Signer::new(key, live.signer.ttl()))
+        match Key::open_or_create(LAB_KEY).and_then(|(key, _)| Signer::new(key, live.signer.ttl()))
         {
             Ok(signer) => live.signer = signer,
             Err(error) => {
@@ -318,7 +317,10 @@ fn main() -> io::Result<()> {
                 .snapshot(&sample)
                 .map_err(|error| io::Error::other(format!("projection: {error:?}")))?
                 .ok_or_else(|| io::Error::other("projection produced no values"))?;
-            println!("J04-LAB payload_bytes={} session={session:032x}", text.len());
+            println!(
+                "J04-LAB payload_bytes={} session={session:032x}",
+                text.len()
+            );
             println!("{text}");
             Ok(())
         }

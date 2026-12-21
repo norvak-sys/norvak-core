@@ -138,15 +138,7 @@ pub fn parse(text: &str, now: u64) -> Result<Feed, Error> {
             return Err(Error::Field);
         }
         let mut fields = line.split(' ');
-        let (
-            Some(id),
-            Some(value),
-            Some(unit),
-            Some(state),
-            Some(seq),
-            Some(utc),
-            None,
-        ) = (
+        let (Some(id), Some(value), Some(unit), Some(state), Some(seq), Some(utc), None) = (
             fields.next(),
             fields.next(),
             fields.next(),
@@ -154,8 +146,7 @@ pub fn parse(text: &str, now: u64) -> Result<Feed, Error> {
             fields.next(),
             fields.next(),
             fields.next(),
-        )
-        else {
+        ) else {
             return Err(Error::Field);
         };
         let Some((id, unit)) = known(id, unit) else {
@@ -231,7 +222,10 @@ self.time 12.5 s Available 7 1800000000900\n";
         assert_eq!((feed.system, feed.graphics, feed.eco), (7, 4, false));
         assert_eq!(feed.rows.len(), 9);
         let cpu = feed.rows.iter().find(|r| r.id == "cpu.load").unwrap();
-        assert_eq!((cpu.value, cpu.unit, cpu.available), (Some(12.5), "%", true));
+        assert_eq!(
+            (cpu.value, cpu.unit, cpu.available),
+            (Some(12.5), "%", true)
+        );
         assert_eq!(cpu.age_ms, Some(200));
         assert_eq!(cpu.seq, 7);
         assert!(!feed.rows.iter().any(|r| r.id == "self.time"));
@@ -256,7 +250,11 @@ self.time 12.5 s Available 7 1800000000900\n";
             Some(Error::Header)
         );
         assert_eq!(
-            parse(&SAMPLE.replace("00112233445566778899aabbccddeeff", "0"), now).err(),
+            parse(
+                &SAMPLE.replace("00112233445566778899aabbccddeeff", "0"),
+                now
+            )
+            .err(),
             Some(Error::Session)
         );
         assert_eq!(
@@ -269,7 +267,10 @@ self.time 12.5 s Available 7 1800000000900\n";
         );
         assert_eq!(
             parse(
-                &SAMPLE.replace("cpu.load 12.5 % Available 7 1800000000900", "cpu.load 12.5 % Available 7 1800000000900 extra"),
+                &SAMPLE.replace(
+                    "cpu.load 12.5 % Available 7 1800000000900",
+                    "cpu.load 12.5 % Available 7 1800000000900 extra"
+                ),
                 now
             )
             .err(),

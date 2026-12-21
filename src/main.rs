@@ -217,7 +217,12 @@ impl eframe::App for FerrumCoreApp {
                     ui.label("Explizite Aktivierung gilt auch beim nächsten Start.");
                     if let Ok(e) = &mut self.engine {
                         if !e.paired(){ui.label("J04 nicht eingerichtet · Export gesperrt");}
-                        ui.label(e.directory.display().to_string());
+                        ui.label(
+                            e.directory
+                                .as_ref()
+                                .map(|d| d.display().to_string())
+                                .unwrap_or_else(|| "Kein Zielverzeichnis ausgewählt".into()),
+                        );
                         if e.exporting {
                             if ui.add_enabled(!e.stopping, egui::Button::new("Export stoppen")).clicked() {
                                 e.disable();

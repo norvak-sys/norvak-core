@@ -143,7 +143,14 @@ impl Projection {
     }
     fn encode(&mut self, s: &Sample, rows: &[Reading], at: u64) -> Result<Option<String>, Error> {
         let rows = rows_of(rows);
-        self.encode_from(s.session, s.system.count, s.graphics.count, s.eco, &rows, at)
+        self.encode_from(
+            s.session,
+            s.system.count,
+            s.graphics.count,
+            s.eco,
+            &rows,
+            at,
+        )
     }
     /// Same encoding, from rows that may come from a file instead of a snapshot.
     pub fn encode_from(
