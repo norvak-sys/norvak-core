@@ -20,7 +20,9 @@ pub const MAX_INPUT: usize = 8192;
 pub const MAX_FILE: usize = 16384;
 /// Allowed validity periods in seconds (DELTA v1.1, test values 2 and 5).
 pub const TTLS: [u32; 2] = [2, 5];
-pub const FIELDS: [&str; 9] = ["v", "alg", "kid", "sid", "seq", "iat", "exp", "payload", "sig"];
+pub const FIELDS: [&str; 9] = [
+    "v", "alg", "kid", "sid", "seq", "iat", "exp", "payload", "sig",
+];
 const MAX_FIELDS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,7 +134,14 @@ impl Envelope {
     pub fn signing_input(&self) -> Result<Vec<u8>, Error> {
         self.check_format()?;
         self.check_payload_size()?;
-        signing_input_fields(&self.kid, &self.sid, self.seq, self.iat, self.exp, &self.payload)
+        signing_input_fields(
+            &self.kid,
+            &self.sid,
+            self.seq,
+            self.iat,
+            self.exp,
+            &self.payload,
+        )
     }
 
     /// Canonical envelope bytes, UTF-8 without BOM and without trailing LF.
@@ -394,20 +403,42 @@ mod tests {
         let ok = String::from_utf8(sample().encode().unwrap()).unwrap();
         let cases = [
             (ok.replace("\"v\":1", "\"v\":2"), Error::BadVersion),
-            (ok.replace("\"alg\":\"ES256\"", "\"alg\":\"ES384\""), Error::BadAlg),
+            (
+                ok.replace("\"alg\":\"ES256\"", "\"alg\":\"ES384\""),
+                Error::BadAlg,
+            ),
             (ok.replace("\"seq\":1", "\"seq\":01"), Error::BadEnvelope),
             (ok.replace("\"seq\":1", "\"seq\":0"), Error::BadEnvelope),
             (ok.replace("\"seq\":1", "\"seq\":-1"), Error::BadEnvelope),
-            (ok.replace("\"sid\":\"c2Vzcy0wMDAx\"", "\"sid\":\"\""), Error::BadEnvelope),
-            (ok.replace(",\"sig\"", ",\"extra\":\"x\",\"sig\""), Error::ExtraField),
-            (ok.replace("\"sig\":\"", "\"sig\":\"A\",\"again\":\""), Error::ExtraField),
-            (ok.replace("\"payload\":\"eyJhIjoxfQ\"", "\"payload\":7"), Error::BadEnvelope),
+            (
+                ok.replace("\"sid\":\"c2Vzcy0wMDAx\"", "\"sid\":\"\""),
+                Error::BadEnvelope,
+            ),
+            (
+                ok.replace(",\"sig\"", ",\"extra\":\"x\",\"sig\""),
+                Error::ExtraField,
+            ),
+            (
+                ok.replace("\"sig\":\"", "\"sig\":\"A\",\"again\":\""),
+                Error::ExtraField,
+            ),
+            (
+                ok.replace("\"payload\":\"eyJhIjoxfQ\"", "\"payload\":7"),
+                Error::BadEnvelope,
+            ),
             (format!("{ok}}}"), Error::BadEnvelope),
             (format!(" {}", ok), Error::BadEnvelope),
-            (ok.replace("\"payload\":\"eyJhIjoxfQ\"", "\"payload\":\"eyJh\\\"x\""), Error::BadEnvelope),
+            (
+                ok.replace("\"payload\":\"eyJhIjoxfQ\"", "\"payload\":\"eyJh\\\"x\""),
+                Error::BadEnvelope,
+            ),
         ];
         for (text, expected) in cases {
-            assert_eq!(Envelope::parse(text.as_bytes()).unwrap_err(), expected, "{text}");
+            assert_eq!(
+                Envelope::parse(text.as_bytes()).unwrap_err(),
+                expected,
+                "{text}"
+            );
         }
     }
 

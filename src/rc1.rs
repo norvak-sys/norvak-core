@@ -4,7 +4,7 @@ use crate::{
     c3d::Approval,
     c3d::{Export, Report},
     c3e2a::Combined,
-    connection::{Native, Pairing, Settings, DIR},
+    connection::{Native, Pairing, Settings},
     engine::{Engine, Reader, Sample},
     j04::key::CONNECTION_KEY,
 };
@@ -19,7 +19,7 @@ pub struct Runtime {
     engine: Arc<Mutex<Engine>>,
     reader: Reader,
     visible: bool,
-    pub directory: PathBuf,
+    pub directory: Option<PathBuf>,
     pub exporting: bool,
     pub stopping: bool,
     pub message: String,
@@ -31,18 +31,18 @@ pub struct Runtime {
 impl Runtime {
     pub fn attach(engine: Engine) -> io::Result<Self> {
         let loaded = Settings::load();
-        let settings = loaded.as_ref().copied().unwrap_or_default();
-        let directory = PathBuf::from(DIR);
-        let export = match settings.pair {
-            Some(pair) => Export::paired(
-                directory.clone(),
+        let settings = loaded.as_ref().cloned().unwrap_or_default();
+        let directory = settings.directory.clone();
+        let export = match (settings.pair, directory.as_ref()) {
+            (Some(pair), Some(dir)) => Export::paired(
+                dir.clone(),
                 Approval {
                     name: CONNECTION_KEY.into(),
                     fingerprint: pair.fingerprint,
                 },
                 pair.id,
             )?,
-            None => Export::unpaired(directory.clone()),
+            _ => Export::unpaired(directory.clone().unwrap_or_default()),
         };
         let mut r = Self::compose(engine, directory, export, settings.pair)?;
         if let Err(e) = loaded {
@@ -60,7 +60,7 @@ impl Runtime {
     pub(crate) fn in_directory(engine: Engine, directory: PathBuf) -> io::Result<Self> {
         let mut r = Self::compose(
             engine,
-            directory.clone(),
+            Some(directory.clone()),
             Export::temporary(directory),
             None,
         )?;
@@ -69,7 +69,7 @@ impl Runtime {
     }
     fn compose(
         engine: Engine,
-        directory: PathBuf,
+        directory: Option<PathBuf>,
         export: Export,
         pairing: Option<Pairing>,
     ) -> io::Result<Self> {
@@ -135,13 +135,21 @@ impl Runtime {
         if self.pairing.is_none() || self.pairing != s.pair {
             return Err(io::Error::other("J04-Bindung fehlt oder wurde geändert"));
         }
-        s.change(Settings { enabled, ..s })
+        let new = Settings {
+            enabled,
+            ..s.clone()
+        };
+        s.change(new)
     }
     fn launch(&mut self) -> io::Result<()> {
         if !self.paired() {
             return Err(io::Error::other("J04 nicht eingerichtet"));
         }
-        self.owner.enable(Native)?;
+        let directory = self
+            .directory
+            .clone()
+            .ok_or_else(|| io::Error::other("Wallpaper-Zielverzeichnis nicht konfiguriert"))?;
+        self.owner.enable(Native::new(directory))?;
         self.exporting = true;
         self.message = "J04SIG2 · Export angefordert".into();
         Ok(())

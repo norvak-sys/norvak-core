@@ -403,6 +403,14 @@ impl Engine {
     fn start(ctx: Option<Notify>, provider: impl Provider) -> std::io::Result<Self> {
         Self::launch(false, ctx, provider, None)
     }
+    /// Test-only entry that uses an isolated lease instead of the session mutex.
+    #[cfg(test)]
+    pub(crate) fn spawn_with_lease(
+        ctx: impl Fn() + Send + 'static,
+        lease: std::os::windows::io::OwnedHandle,
+    ) -> std::io::Result<Self> {
+        Self::launch(true, Some(Box::new(ctx)), Nvidia::default(), Some(lease))
+    }
     fn launch(
         extended: bool,
         ctx: Option<Notify>,

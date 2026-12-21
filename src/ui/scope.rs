@@ -600,8 +600,15 @@ mod tests {
             .unwrap()
             .with_file_name(format!("rc1-test-{}", std::process::id()));
         assert!(!dir.exists());
-        let mut r = Runtime::in_directory(Engine::spawn(|| {}).unwrap(), dir.clone()).unwrap();
-        assert!(Engine::spawn(|| {}).is_err());
+        let (lease_name, lease) = crate::lease::acquire_isolated().unwrap();
+        let engine = Engine::spawn_with_lease(|| {}, lease).unwrap();
+        let mut r = Runtime::in_directory(engine, dir.clone()).unwrap();
+        assert_eq!(
+            crate::lease::acquire_named_for_test(&lease_name)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
         until(|| r.snapshot().eco);
         assert!(!r.exporting && !dir.exists());
         r.enable().unwrap();

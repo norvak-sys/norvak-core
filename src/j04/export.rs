@@ -42,7 +42,10 @@ const MAX_ATTEMPTS: u8 = 5;
 pub enum Failure {
     Io(io::Error),
     /// Retries used up: the frame is discarded, not queued.
-    Dropped { attempts: u8, code: u32 },
+    Dropped {
+        attempts: u8,
+        code: u32,
+    },
 }
 
 impl std::fmt::Display for Failure {
@@ -312,10 +315,7 @@ impl Exporter {
         if !self.enabled {
             return Ok(Outcome::Disabled);
         }
-        if self
-            .last
-            .is_some_and(|last| last.elapsed() < PERIOD)
-        {
+        if self.last.is_some_and(|last| last.elapsed() < PERIOD) {
             return Ok(Outcome::Throttled);
         }
         self.counters.signs += 1;

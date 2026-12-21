@@ -127,7 +127,10 @@ impl Source {
     /// was throttled, not that the file is fresh.
     pub fn tick(&mut self, sample: &Sample) -> io::Result<bool> {
         let now = Instant::now();
-        if self.last.is_some_and(|last| now.duration_since(last) < PERIOD) {
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < PERIOD)
+        {
             return Ok(false);
         }
         let text = Self::text(sample);
@@ -205,7 +208,15 @@ mod tests {
 
     #[test]
     fn values_round_trip_through_text() {
-        for v in [0., -0.5, 12.5, 123.25, 34_359_738_368., 1e-7, f64::MIN_POSITIVE] {
+        for v in [
+            0.,
+            -0.5,
+            12.5,
+            123.25,
+            34_359_738_368.,
+            1e-7,
+            f64::MIN_POSITIVE,
+        ] {
             let mut text = String::new();
             value(&mut text, Some(v));
             assert_eq!(text.parse::<f64>().unwrap(), v);
