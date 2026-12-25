@@ -4,13 +4,15 @@
 
 # NORVAK Core
 
+[![Windows CI](https://github.com/norvak-sys/norvak-core/actions/workflows/windows-ci.yml/badge.svg?branch=main)](https://github.com/norvak-sys/norvak-core/actions/workflows/windows-ci.yml)
+
 A Windows system monitor written in Rust. View CPU, memory and NVIDIA GPU readings in an egui dashboard. The monitoring engine can run independently of the desktop interface. The optional wallpaper integration consumes signed telemetry.
 
 ## Project status
 
 NORVAK Core is a public source preview. The current package version is `0.2.0` in `Cargo.toml`. The application is Windows-only and under active development; internal APIs and configuration details may change before a stable release.
 
-This repository publishes source code only. No prebuilt executables or releases are published here. A Windows CI workflow is defined in `.github/workflows/windows-ci.yml`; it runs on pushes and pull requests to `main` and on manual dispatch. No CI badge is shown until a GitHub Actions workflow run has completed successfully.
+This repository publishes source code only. No prebuilt executables or releases are published here. A Windows CI workflow is defined in `.github/workflows/windows-ci.yml`; it runs on pushes and pull requests to `main` and on manual dispatch. GitHub-hosted Windows CI has completed successfully on `main`. The badge reflects the current workflow status; automated checks are not a substitute for live hardware validation.
 
 ## Standalone operation
 
