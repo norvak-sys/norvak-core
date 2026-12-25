@@ -8,7 +8,7 @@ All notable changes to NORVAK Core are recorded in this file. The format is base
 
 - Security policy with private vulnerability reporting guidance (`SECURITY.md`).
 - Contribution guide with local Windows build requirements, checks, pull request process, and synthetic test data rules (`CONTRIBUTING.md`).
-- Windows CI workflow for pushes and pull requests to `main`, with manual `workflow_dispatch` support. It runs formatting, check, tests, Clippy, and a release build without uploading artifacts. GitHub-hosted CI execution has not yet been verified.
+- Windows CI workflow for pushes and pull requests to `main`, with manual `workflow_dispatch` support. It runs formatting, check, tests, Clippy, and a release build without uploading artifacts. GitHub-hosted CI execution on `main` has completed successfully.
 - GitHub issue forms for bug reports and feature requests, a private vulnerability reporting contact link, and a pull request template.
 - `.gitattributes` rules that preserve exact line endings for selected test fixtures.
 - Approved synthetic fixture `tests/fixtures/j04-c3a.jsonl` for C3-A projection tests.
