@@ -2,20 +2,20 @@
 #[path = "c3e2a_path.rs"]
 mod pinned;
 use crate::{
-    c3a::{Payload, Projection, VERSION},
+    c3a::{preimage, Payload, Projection, VERSION},
     c3c::{Controller, Lease, Source, RENEW},
 };
 use ferrum_core::{
     engine::{Reader, Sample},
     j04::{
-        codec::b64url,
+        codec::{b64url, b64url_decode},
         envelope::MAX_FILE,
         export::{validate_dir, PERIOD, TARGET},
     },
 };
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     mem::{offset_of, size_of},
     os::windows::{
         ffi::OsStrExt,
@@ -29,7 +29,8 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, GENERIC_WRITE,
+        ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, GENERIC_READ,
+        GENERIC_WRITE,
     },
     Storage::FileSystem::*,
 };
@@ -56,6 +57,17 @@ pub trait ExistingOnly: Send + 'static {
 pub trait BoundKey {
     fn fingerprint(&self) -> io::Result<[u8; 32]>;
     fn sign(&self, canonical: &[u8]) -> io::Result<[u8; 64]>;
+    /// Did this key sign these bytes? Used only to recognise a remnant of an
+    /// interrupted write. A key which cannot tell owns nothing.
+    fn verifies(&self, _canonical: &[u8], _signature: &[u8; 64]) -> io::Result<bool> {
+        Ok(false)
+    }
+    /// Signs the ownership record of the writer lock, so that a lock left by a
+    /// power loss can later be proven ours. A key which does not attest leaves
+    /// the lock without proof; it then has to be removed by hand.
+    fn attest(&self, _record: &[u8]) -> io::Result<Option<[u8; 64]>> {
+        Ok(None)
+    }
 }
 #[cfg(test)]
 pub(crate) type TemporaryKey = fn() -> io::Result<Box<dyn BoundKey>>;
@@ -130,6 +142,7 @@ struct State {
     due: Option<Instant>,
     attempts: u64,
     writes: u64,
+    recovered: u64,
 }
 impl State {
     fn frame(
@@ -199,7 +212,7 @@ impl State {
             gate.wait(due)?
         }
         gate.admit()?;
-        let output = Output::open(&dir, gate, &mut self.directory)?;
+        let mut output = Output::open(&dir, gate, &mut self.directory)?;
         gate.admit()?;
         let (approved, key) = match signing {
             Signing::Pinned(approved, mut provider) => {
@@ -224,6 +237,12 @@ impl State {
                 )
             }
         };
+        // Only now is the approved key open, so the origin of the lock can be proven.
+        if output.claim(&approved, key.as_ref(), gate)? {
+            self.recovered = self.recovered.saturating_add(1);
+        }
+        output.no_remnant(gate)?;
+        output.attest(&approved, key.as_ref(), gate)?;
         loop {
             gate.admit()?;
             self.attempts = self.attempts.saturating_add(1);
@@ -240,6 +259,8 @@ pub struct Report {
     pub attempts: u64,
     pub writes: u64,
     pub seq: u64,
+    /// Remnants of interrupted writes removed since this owner was created.
+    pub recovered: u64,
     pub failure: Option<io::Error>,
 }
 struct Job {
@@ -296,6 +317,7 @@ impl Export {
             due: None,
             attempts: 0,
             writes: 0,
+            recovered: 0,
         };
         Self {
             approved,
@@ -404,6 +426,7 @@ impl Export {
             attempts: item.state.attempts,
             writes: item.state.writes,
             seq: item.state.seq,
+            recovered: item.state.recovered,
             failure: item.failure.take(),
         })
     }
@@ -416,9 +439,31 @@ impl Drop for Export {
 
 const LOCK: &str = ".j04-c3d.writer";
 const TEMP: &str = ".j04-c3d.tmp";
+const LOCK_MAX: usize = 256;
 struct Output {
-    _owner: File,
+    lock: Option<Lock>,
     dir: pinned::Pin,
+}
+enum Lock {
+    /// Created by this run.
+    Held(File),
+    /// Left behind, held exclusively until its origin is known.
+    Found(File, Vec<u8>),
+}
+/// Nothing is removed on a guess; say which file blocks and what to do.
+fn refused(name: &str, why: &str) -> io::Error {
+    io::Error::other(format!(
+        "Herkunft von {name} im Export-Ordner nicht nachweisbar ({why}). Die Datei bleibt \
+         unverändert: prüfen, selbst verschieben oder löschen, dann den Export neu starten."
+    ))
+}
+fn information(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: live handle and writable output for this one call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info)
 }
 fn create(path: &Path, flags: u32) -> io::Result<File> {
     OpenOptions::new()
@@ -428,6 +473,86 @@ fn create(path: &Path, flags: u32) -> io::Result<File> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | flags)
         .create_new(true)
         .open(path)
+}
+/// An existing file under one of our reserved names, held exclusively. `None`
+/// if there is none. A live writer keeps it unshareable, so this fails closed.
+fn abandoned(path: &Path, name: &str, max: usize) -> io::Result<Option<(File, Vec<u8>)>> {
+    let foreign = || refused(name, "Verknüpfung, Schreibschutz oder unerwartete Größe");
+    let mut file = match OpenOptions::new()
+        .access_mode(GENERIC_READ | DELETE)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .read(true)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    let info = information(&file)?;
+    if !meta.is_file()
+        || meta.file_attributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_READONLY) != 0
+        || info.nNumberOfLinks != 1
+        || meta.len() > max as u64
+    {
+        return Err(foreign());
+    }
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file)
+        .take(max as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > max {
+        return Err(foreign());
+    }
+    Ok(Some((file, bytes)))
+}
+/// Delete exactly the object behind this handle, or keep it again.
+fn discard_on_close(file: &File, discard: bool) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO {
+        DeleteFile: discard,
+    };
+    // SAFETY: handle opened with DELETE access, fixed-size input.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            std::ptr::from_ref(&info).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+/// What a lock says about itself. It names the key and exactly this file object,
+/// so the signed record copied into another file proves nothing.
+fn lock_record(approved: &Approval, file: &File) -> io::Result<String> {
+    let info = information(file)?;
+    Ok(format!(
+        "J04LOCK1\n{}\n{}\n{}\n",
+        b64url(&approved.fingerprint),
+        info.dwVolumeSerialNumber,
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)
+    ))
+}
+fn lock_is_ours(
+    file: &File,
+    bytes: &[u8],
+    approved: &Approval,
+    key: &dyn BoundKey,
+) -> io::Result<bool> {
+    let record = lock_record(approved, file)?;
+    let signature = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| s.strip_prefix(&record))
+        .and_then(b64url_decode)
+        .and_then(|s| <[u8; 64]>::try_from(s).ok());
+    match signature {
+        Some(s) => key.verifies(record.as_bytes(), &s),
+        None => Ok(false),
+    }
 }
 fn target_ok(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
@@ -452,8 +577,71 @@ impl Output {
         gate.admit()?;
         let dir = pinned::Pin::bind(path, gate, expected)?;
         gate.admit()?;
-        let owner = create(&dir.path.join(LOCK), FILE_FLAG_DELETE_ON_CLOSE)?;
-        Ok(Self { dir, _owner: owner })
+        let path = dir.path.join(LOCK);
+        let lock = match create(&path, FILE_FLAG_DELETE_ON_CLOSE) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                match abandoned(&path, LOCK, LOCK_MAX)? {
+                    Some((file, bytes)) => Lock::Found(file, bytes),
+                    None => Lock::Held(create(&path, FILE_FLAG_DELETE_ON_CLOSE)?),
+                }
+            }
+            other => Lock::Held(other?),
+        };
+        Ok(Self {
+            dir,
+            lock: Some(lock),
+        })
+    }
+    /// Replaces a lock left behind, but only one proven to be ours. Proof and
+    /// removal use the same exclusive handle: nothing can be swapped in between.
+    fn claim(&mut self, approved: &Approval, key: &dyn BoundKey, gate: &Gate) -> io::Result<bool> {
+        let Some(Lock::Found(file, bytes)) = &self.lock else {
+            return Ok(false);
+        };
+        if !lock_is_ours(file, bytes, approved, key)? {
+            let why = if bytes.is_empty() {
+                "leer"
+            } else {
+                "kein gültiger Eigentumsnachweis für diese Datei"
+            };
+            return Err(refused(LOCK, why));
+        }
+        gate.admit()?;
+        discard_on_close(file, true)?;
+        self.lock = None; // closing removes exactly that file
+        gate.admit()?;
+        let own = create(&self.dir.path.join(LOCK), FILE_FLAG_DELETE_ON_CLOSE)?;
+        self.lock = Some(Lock::Held(own));
+        Ok(true)
+    }
+    /// Writes the proof into our own lock and makes it durable.
+    fn attest(&mut self, approved: &Approval, key: &dyn BoundKey, gate: &Gate) -> io::Result<()> {
+        let Some(Lock::Held(file)) = &mut self.lock else {
+            return Err(error("lock not held"));
+        };
+        let record = lock_record(approved, file)?;
+        gate.admit()?;
+        let Some(signature) = key.attest(record.as_bytes())? else {
+            return Ok(());
+        };
+        file.write_all(format!("{record}{}", b64url(&signature)).as_bytes())?;
+        file.sync_all()
+    }
+    /// A temporary file left by an interrupted write is never removed. Nothing
+    /// Windows offers a normal user identifies one file object across
+    /// generations: NTFS hands identical file IDs out again, and creation time
+    /// and object ID travel with the name. It blocks and is left to the owner.
+    fn no_remnant(&self, gate: &Gate) -> io::Result<()> {
+        gate.admit()?;
+        self.dir.check()?;
+        match fs::symlink_metadata(self.dir.path.join(TEMP)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+            Ok(_) => Err(refused(
+                TEMP,
+                "ein liegen gebliebener Rest wird nie automatisch entfernt",
+            )),
+        }
     }
     fn publish(&self, gate: &Gate, frame: &Frame) -> io::Result<()> {
         frame.check(gate)?;
@@ -466,6 +654,8 @@ impl Output {
             file: create(&self.dir.path.join(TEMP), 0)?,
             committed: false,
         };
+        // A killed or crashed process now leaves nothing behind.
+        discard_on_close(&tmp.file, true)?;
         frame.check(gate)?;
         tmp.file.write_all(&frame.bytes)?;
         frame.check(gate)?;
@@ -482,7 +672,20 @@ impl Output {
                     wait()
                 }
             });
-            match tmp.replace(&target) {
+            // Kept only for the rename itself; an interruption exactly here
+            // leaves a file which blocks until the owner moves it.
+            discard_on_close(&tmp.file, false)?;
+            #[cfg(test)]
+            ON_RENAME.with(|hook| {
+                if let Some(cut) = hook.take() {
+                    cut()
+                }
+            });
+            let renamed = tmp.replace(&target);
+            if renamed.is_err() {
+                discard_on_close(&tmp.file, true)?;
+            }
+            match renamed {
                 Ok(()) => return Ok(()),
                 Err(e)
                     if delay != 80
@@ -507,6 +710,8 @@ impl Output {
 #[cfg(test)]
 thread_local! {
     pub(crate) static ON_ADMITTED: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const {std::cell::Cell::new(None)};
+    /// The one moment at which a complete temporary file can be left behind.
+    pub(crate) static ON_RENAME: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const {std::cell::Cell::new(None)};
 }
 // The exclusive create-new handle remains open through rename or cleanup.
 // A colliding filename never grants us permission to delete or truncate it.
@@ -550,17 +755,9 @@ impl Temp {
 impl Drop for Temp {
     fn drop(&mut self) {
         if !self.committed {
-            let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-            // SAFETY: delete only the still-open object we exclusively created.
+            // Delete only the still-open object we exclusively created.
             // If denied, leave the collision in place, never unlink by name.
-            unsafe {
-                SetFileInformationByHandle(
-                    self.file.as_raw_handle(),
-                    FileDispositionInfo,
-                    std::ptr::from_ref(&info).cast(),
-                    size_of::<FILE_DISPOSITION_INFO>() as u32,
-                );
-            }
+            let _ = discard_on_close(&self.file, true);
         }
     }
 }
@@ -629,6 +826,7 @@ fn canonical_worker_input_matches_c3a() {
         due: None,
         attempts: 0,
         writes: 0,
+        recovered: 0,
     };
     state
         .frame(body, &approval, &Check, &gate, 1_800_000_000)

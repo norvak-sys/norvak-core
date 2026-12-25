@@ -16,6 +16,11 @@ const SKEW_MS: u64 = 250;
 pub const VERSION: u64 = 2;
 pub const DOMAIN: &str = "J04SIG2";
 
+/// The exact J04SIG2 signing input, shared by the writer and crash recovery.
+pub fn preimage(kid: &str, sid: &str, seq: u64, iat: u64, exp: u64, payload: &str) -> String {
+    format!("{DOMAIN}\n{VERSION}\nES256\n{kid}\n{sid}\n{seq}\n{iat}\n{exp}\n{payload}")
+}
+
 // Only this projection can construct a v2 payload. No arbitrary JSON input.
 #[derive(Debug, PartialEq)]
 pub struct Payload(String);
@@ -48,10 +53,7 @@ impl Payload {
         {
             return Err(Error::Encoding);
         }
-        let input = format!(
-            "{DOMAIN}\n{VERSION}\nES256\n{kid}\n{sid}\n{seq}\n{iat}\n{exp}\n{}",
-            b64url(self.json().as_bytes())
-        );
+        let input = preimage(kid, sid, seq, iat, exp, &b64url(self.json().as_bytes()));
         if input.len() > MAX_INPUT {
             return Err(Error::Encoding);
         }

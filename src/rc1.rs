@@ -198,8 +198,13 @@ impl Runtime {
         self.message = match &report.failure {
             Some(e) => format!("Export gestoppt · {e}"),
             None => format!(
-                "Export aus · {} Rahmen in dieser Sitzung geschrieben",
-                report.writes
+                "Export aus · {} Rahmen in dieser Sitzung geschrieben{}",
+                report.writes,
+                if report.recovered > 0 {
+                    " · Rest eines abgebrochenen Schreibens entfernt"
+                } else {
+                    ""
+                }
             ),
         };
         Some(report)

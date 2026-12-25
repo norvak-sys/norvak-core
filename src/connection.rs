@@ -201,7 +201,10 @@ impl Settings {
     fn checked(path: &Path) -> io::Result<Self> {
         match fs::symlink_metadata(path.with_extension("settings.new")) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Self::at(path),
-            _ => Err(invalid()),
+            _ => Err(io::Error::other(
+                "ferrum-rc2.settings.new liegt vor: ein Speichern wurde unterbrochen. Die Datei \
+                 bleibt unverändert: prüfen, selbst verschieben oder löschen, dann neu starten.",
+            )),
         }
     }
     pub fn change(&mut self, new: Self) -> io::Result<()> {
@@ -238,6 +241,12 @@ impl BoundKey for Key {
     }
     fn sign(&self, data: &[u8]) -> io::Result<[u8; 64]> {
         Key::sign(self, data)
+    }
+    fn attest(&self, record: &[u8]) -> io::Result<Option<[u8; 64]>> {
+        Key::sign(self, record).map(Some)
+    }
+    fn verifies(&self, data: &[u8], signature: &[u8; 64]) -> io::Result<bool> {
+        Key::verify(self, data, signature)
     }
 }
 fn check_public(dir: &Path, der: &[u8]) -> io::Result<()> {
@@ -427,6 +436,23 @@ mod tests {
         ))
         .is_err());
         assert!(digest(&"00".repeat(32)).is_err());
+    }
+    #[test]
+    fn a_pending_write_is_never_removed_and_is_named() {
+        let dir = std::env::current_exe()
+            .unwrap()
+            .with_file_name(format!("rc2-pending-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(CONFIG);
+        let temp = path.with_extension("settings.new");
+        fs::write(&path, ready().encode().unwrap()).unwrap();
+        for pending in [Vec::new(), vec![0u8; 120], b"foreign".to_vec()] {
+            fs::write(&temp, &pending).unwrap();
+            let why = Settings::checked(&path).err().unwrap().to_string();
+            assert!(why.contains("ferrum-rc2.settings.new"), "{why}");
+            assert_eq!(fs::read(&temp).unwrap(), pending);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn missing_corrupt_and_interrupted_are_off() {

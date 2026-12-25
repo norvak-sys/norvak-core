@@ -3,6 +3,7 @@
 use crate::j04::codec::{b64url, hex_groups};
 use std::io;
 use windows_sys::core::PCWSTR;
+use windows_sys::Win32::Foundation::NTE_BAD_SIGNATURE;
 use windows_sys::Win32::Security::Cryptography::*;
 
 pub const PROVIDER: &str = "Microsoft Software Key Storage Provider";
@@ -325,6 +326,28 @@ impl Key {
         Ok(sig)
     }
 
+    /// `Ok(false)` only for a signature this key did not produce over `message`.
+    pub fn verify(&self, message: &[u8], signature: &[u8; 64]) -> io::Result<bool> {
+        let digest = sha256(message)?;
+        // SAFETY: fixed digest and signature buffers, no padding info.
+        let code = unsafe {
+            NCryptVerifySignature(
+                self.handle,
+                std::ptr::null(),
+                digest.as_ptr(),
+                32,
+                signature.as_ptr(),
+                signature.len() as u32,
+                NCRYPT_SILENT_FLAG,
+            )
+        };
+        if code == NTE_BAD_SIGNATURE {
+            return Ok(false);
+        }
+        check(code, "NCryptVerifySignature")?;
+        Ok(true)
+    }
+
     /// Must always fail for this key. Returns the CNG status code.
     pub fn export_private(&self) -> Result<Vec<u8>, u32> {
         let mut last = 0u32;
@@ -417,6 +440,37 @@ mod tests {
         assert_eq!(fingerprint.len(), 16 * 5 - 1);
         assert!(fingerprint.split(' ').all(|g| g.len() == 4));
         assert_eq!(key.sign(b"lab").unwrap().len(), 64);
+    }
+
+    /// Unnamed CNG key: never persisted, gone with the handle.
+    fn ephemeral() -> Key {
+        let mut key = Key {
+            provider: open_provider().unwrap(),
+            handle: 0,
+        };
+        // SAFETY: a null name creates an ephemeral key owned by this handle.
+        let code = unsafe {
+            NCryptCreatePersistedKey(
+                key.provider,
+                &mut key.handle,
+                NCRYPT_ECDSA_P256_ALGORITHM,
+                std::ptr::null(),
+                0,
+                0,
+            )
+        };
+        check(code, "create").unwrap();
+        // SAFETY: valid, not yet finalized handle.
+        check(unsafe { NCryptFinalizeKey(key.handle, 0) }, "finalize").unwrap();
+        key
+    }
+    #[test]
+    fn verify_accepts_only_its_own_signature_over_these_bytes() {
+        let (a, b) = (ephemeral(), ephemeral());
+        let signature = a.sign(b"frame").unwrap();
+        assert!(a.verify(b"frame", &signature).unwrap());
+        assert!(!a.verify(b"Frame", &signature).unwrap());
+        assert!(!b.verify(b"frame", &signature).unwrap());
     }
 
     #[test]
