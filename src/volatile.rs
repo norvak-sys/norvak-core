@@ -102,4 +102,15 @@ impl BoundKey for Pair {
         }
         Ok(signature)
     }
+    fn attest(&self, record: &[u8]) -> io::Result<Option<[u8; 64]>> {
+        self.sign(record).map(Some)
+    }
+    fn verifies(&self, data: &[u8], signature: &[u8; 64]) -> io::Result<bool> {
+        let hash = key::sha256(data)?;
+        // SAFETY: fixed digest and P1363 buffers match P-256.
+        let status = unsafe {
+            BCryptVerifySignature(self.1, null(), hash.as_ptr(), 32, signature.as_ptr(), 64, 0)
+        };
+        Ok(status >= 0)
+    }
 }

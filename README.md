@@ -51,6 +51,10 @@ ferrum-pair unbind <pin>
 
 `bind` records the key fingerprint and the directory identity in `ferrum-rc2.settings` next to the executable. A different directory is refused for an existing pairing. Call `unbind` first and bind the new directory explicitly. Without a configured directory the dashboard and headless monitor run normally, and export stays off.
 
+### Recovering from an interrupted export
+
+After a crash or power loss, Ferrum Core may report that it cannot prove the origin of a leftover file (`data/.j04-c3d.tmp` or `ferrum-rc2.settings.new`). It never deletes such a file itself. Quit Core from the tray menu, move the named file into a folder outside the export directory (do not delete it), start Core again and switch the export back on in the settings.
+
 ## Development
 
 - [Application entry point](src/main.rs)

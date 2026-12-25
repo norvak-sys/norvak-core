@@ -4,6 +4,12 @@ All notable changes to NORVAK Core are recorded in this file. The format is base
 
 ## [Unreleased]
 
+### Export hardening
+
+- An interrupted telemetry export can be recovered on the next start instead of staying locked out. A leftover writer lock is removed only when a signed ownership record proves that it belongs to this installation.
+- A leftover temporary file or settings file is never removed, published, renamed or signed again automatically. Export stays off until the file is moved out of the export directory by hand (see the README).
+- Added recovery tests in `tests/j04_c3d_recovery.rs`.
+
 ### Added
 
 - Security policy with private vulnerability reporting guidance (`SECURITY.md`).
